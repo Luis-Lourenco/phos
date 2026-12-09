@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Luis-Lourenco/phos/pkgs/container/phos"><img src="https://img.shields.io/badge/ghcr.io-phos-2496ED?logo=docker&logoColor=white" alt="Docker image"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-F5B547" alt="Licence: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/status-beta-F5B547" alt="Status: beta">
 </p>
@@ -55,6 +56,16 @@ Included example plugin:
 | **Strip camera prefixes** | Removes prefixes like `IMG_`, `DSC_`, `PXL_` from file names |
 
 Drop your own plugin folder into `plugins/` and it appears in the Tools page automatically.
+
+## Docker image
+
+A pre-built image is available on GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/luis-lourenco/phos:latest
+```
+
+To use it instead of building from source, replace `build: .` with `image: ghcr.io/luis-lourenco/phos:latest` in `docker-compose.yml`.
 
 ## Deploy
 
