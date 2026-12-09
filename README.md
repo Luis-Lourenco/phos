@@ -257,3 +257,7 @@ Phos was made public in December 2024 and is in active development. If you want 
 ## Licence
 
 [AGPL-3.0](LICENSE)
+
+---
+
+<sub>Keywords: self-hosted media server, photo gallery, video streaming, Jellyfin alternative, Photoview alternative, Immich alternative, home server, NAS, Docker, Go, Raspberry Pi, media organiser, photo management, HLS streaming, hardware transcoding</sub>
