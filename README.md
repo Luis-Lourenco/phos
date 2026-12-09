@@ -250,6 +250,10 @@ docker compose up -d --build
 
 Your `.env`, `data/` and `pgdata/` are never touched by an update.
 
+## Status
+
+Phos was made public in December 2024 and is in active development. If you want to submit it to a directory that requires 4 months of public history, please check back in April 2025.
+
 ## Licence
 
 [AGPL-3.0](LICENSE)
