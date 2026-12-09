@@ -21,13 +21,40 @@
   <img src="docs/screenshots/phone.webp" width="600" alt="Phos on a phone">
 </p>
 
-## What it does
+## Features
 
-- Reads your existing folder structure as albums — no import, no copy
-- Generates thumbnails and streams video to any browser or phone
-- Multi-user with per-library access control and a privacy PIN
-- Tools to rename, merge, move, clean up and re-encode — with preview and undo
-- Runs entirely on your own machine via Docker
+- **Your folders, as they are** — no import, no copy; albums follow your folder tree
+- **Fast on big collections** — WebP thumbnails, PostgreSQL index; 320,000 files rescan in under 2 minutes
+- **Watch anywhere** — direct play when the browser can, otherwise HLS streaming with hardware acceleration (Intel QuickSync, VA-API, Raspberry Pi)
+- **Phone-friendly** — swipe viewer, double-tap zoom, long-press to select, sound remembered
+- **Multi-user** — per-library access control, privacy PIN, Bin with restore
+- **Favourites, playlists and collections** — shared lists of albums, photos and videos
+- **Filters** — by type (Photos / Videos), quality (4K / Full HD / HD / SD) and video length (≤ 1 / 3 / 5 min)
+
+## Built-in tools
+
+All tools show a preview before changing anything, and support Undo.
+
+| Tool | What it does |
+|---|---|
+| **Name cleaner** | Cleans up file and folder names — removes camera prefixes, fixes casing, trims separators |
+| **Album merger** | Merges two or more albums into one, with an optional new name |
+| **Photo optimiser** | Shrinks large JPEGs to a target size (default ≤ 300 KB) without visible quality loss |
+| **Video optimiser** | Re-encodes videos above a bitrate ceiling (default 15 Mbps) using hardware acceleration |
+| **Video joiner** | Joins split recordings (e.g. GoPro chapters) into a single file |
+| **Low-quality video finder** | Finds blocky, blurry, low-resolution or oversized videos and moves them to a *Low quality* album |
+
+## Plugins
+
+Phos supports external plugins in any language. A plugin is a folder with a `plugin.json` and a script; Phos calls it, gets back a list of actions (rename, move…), shows a preview and applies them with Undo.
+
+Included example plugin:
+
+| Plugin | What it does |
+|---|---|
+| **Strip camera prefixes** | Removes prefixes like `IMG_`, `DSC_`, `PXL_` from file names |
+
+Drop your own plugin folder into `plugins/` and it appears in the Tools page automatically.
 
 ## Deploy
 
