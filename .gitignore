@@ -29,6 +29,7 @@ vendor/
 
 # Data & runtime
 data/
+pgdata/
 *.db
 *.sqlite
 *.sqlite3
