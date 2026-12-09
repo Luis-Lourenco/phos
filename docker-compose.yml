@@ -1,0 +1,75 @@
+name: phos
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: phos-db
+    restart: unless-stopped
+    environment:
+      # The database keeps the name "atrium" so existing data keeps working.
+      POSTGRES_USER: ${POSTGRES_USER:-atrium}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-atrium}
+      TZ: ${TZ:-Europe/Lisbon}
+    # Memory settings come from .env (PG_*). shm_size must be at least shared_buffers.
+    shm_size: ${PG_SHM_SIZE:-512mb}
+    command: >
+      postgres
+      -c shared_buffers=${PG_SHARED_BUFFERS:-256MB}
+      -c effective_cache_size=${PG_CACHE_SIZE:-1GB}
+      -c work_mem=${PG_WORK_MEM:-16MB}
+      -c maintenance_work_mem=${PG_MAINT_WORK_MEM:-128MB}
+      -c random_page_cost=${PG_RANDOM_PAGE_COST:-1.1}
+      -c max_connections=40
+      -c synchronous_commit=off
+    volumes:
+      - ${DB_DIR:-./pgdata}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  phos:
+    build: .
+    image: phos:beta
+    container_name: phos
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      DATA_DIR: /data
+      TRANSCODE_DIR: /transcode
+      TZ: ${TZ:-Europe/Lisbon}
+    # Transcoded video segments live in RAM (size cap from .env).
+    tmpfs:
+      - /transcode:size=${TRANSCODE_RAM:-1g},mode=1777
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ${DATA_DIR_HOST:-./data}:/data
+      # Your own Tools plugins (one folder each, with a plugin.json).
+      - ${PLUGINS_DIR_HOST:-./plugins}:/plugins:ro
+      # Media folders, mounted read-write so "Delete" can move files to .trash.
+      # Libraries are then created in Admin → Libraries & scan, picking folders below /media.
+      - ${MEDIA_DIR:?set MEDIA_DIR in .env}:/media
+      # More disks? Uncomment and add the path to MEDIA_ROOTS in .env (e.g. MEDIA_ROOTS=/media,/media2)
+      # - ${MEDIA_DIR_2}:/media2
+      # - ${MEDIA_DIR_3}:/media3
+    # Intel iGPU (QSV / VA-API). For a Raspberry Pi replace with:
+    #   - /dev/video10:/dev/video10
+    #   - /dev/video11:/dev/video11
+    #   - /dev/video12:/dev/video12
+    # No GPU at all? Remove the devices block and set HWACCEL=none.
+    devices:
+      - /dev/dri:/dev/dri
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/phos", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

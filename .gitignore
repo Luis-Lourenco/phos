@@ -1,0 +1,35 @@
+# Secrets & environment
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials/
+
+# Go build artifacts
+phos
+*.exe
+*.test
+*.out
+vendor/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Data & runtime
+data/
+*.db
+*.sqlite
+*.sqlite3
+logs/

@@ -1,0 +1,12 @@
+{
+  "id": "strip-prefixes",
+  "name": "Strip camera prefixes",
+  "version": "1.0",
+  "description": "Removes camera prefixes from file names: IMG_20190714_1832.jpg → 20190714_1832.jpg. An example of your own plugin.",
+  "run": ["python3", "plugin.py"],
+  "timeout_minutes": 10,
+  "params": [
+    { "key": "prefixes", "label": "Prefixes", "type": "text", "default": "IMG_, IMG-, DSC_, DSCF, PXL_, VID_, MVIMG_, WhatsApp Image ",
+      "help": "Comma separated. Matched at the start of the name, any case." }
+  ]
+}
