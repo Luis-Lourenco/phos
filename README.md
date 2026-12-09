@@ -116,22 +116,120 @@ See [`.env.example`](.env.example) for the full list of options.
 
 ---
 
-`docker-compose.yml` — what it does by default:
+**Option A — pre-built image** (fastest, no build step):
 
 ```yaml
+# docker-compose.yml
+name: phos
+
 services:
-  db:         # PostgreSQL 16, data stored in ./pgdata
-  phos:       # Phos app, built from Dockerfile
-    ports:
-      - "8080:8080"       # change with HTTP_PORT
+  db:
+    image: postgres:16-alpine
+    container_name: phos-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: phos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: phos
+      TZ: ${TZ:-Europe/London}
     volumes:
-      - ./data:/data      # thumbnails and session data
-      - ./plugins:/plugins  # your plugin folders
-      - $MEDIA_DIR:/media   # your photos and videos (read-write for Bin/Move)
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U phos -d phos"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  phos:
+    image: ghcr.io/luis-lourenco/phos:latest   # pre-built image
+    container_name: phos
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: phos
+      POSTGRES_DB: phos
+      DATA_DIR: /data
+      TZ: ${TZ:-Europe/London}
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data                    # thumbnails and session data
+      - ./plugins:/plugins:ro           # your plugin folders
+      - ${MEDIA_DIR}:/media             # your photos and videos
     devices:
-      - /dev/dri:/dev/dri   # Intel/AMD GPU for transcoding
-                            # Raspberry Pi: replace with /dev/video10-12
-                            # No GPU: remove and set HWACCEL=none
+      - /dev/dri:/dev/dri               # Intel/AMD GPU — remove if no GPU and set HWACCEL=none
+      # Raspberry Pi: replace the line above with:
+      # - /dev/video10:/dev/video10
+      # - /dev/video11:/dev/video11
+      # - /dev/video12:/dev/video12
+```
+
+Start:
+
+```bash
+mkdir -p data pgdata
+docker compose up -d
+```
+
+---
+
+**Option B — build from source** (gets the very latest code):
+
+```yaml
+# docker-compose.yml
+name: phos
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: phos-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: phos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: phos
+      TZ: ${TZ:-Europe/London}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U phos -d phos"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  phos:
+    build: .                            # builds from the local Dockerfile
+    container_name: phos
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: phos
+      POSTGRES_DB: phos
+      DATA_DIR: /data
+      TZ: ${TZ:-Europe/London}
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
+      - ./plugins:/plugins:ro
+      - ${MEDIA_DIR}:/media
+    devices:
+      - /dev/dri:/dev/dri
+```
+
+Start:
+
+```bash
+mkdir -p data pgdata
+docker compose up -d --build
 ```
 
 **2. Start**
