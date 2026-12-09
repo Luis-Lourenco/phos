@@ -69,14 +69,59 @@ cp .env.example .env
 nano .env
 ```
 
-Set at minimum:
+`.env` — required fields:
 
-| Variable | Description |
-|---|---|
-| `MEDIA_DIR` | Path to your photos/videos folder |
-| `USERS` | Admin users, e.g. `alice:password` |
-| `POSTGRES_PASSWORD` | Any strong password |
-| `API_KEY` | Any random string |
+```env
+# Path to your photos and videos on the host machine
+MEDIA_DIR=/mnt/media
+
+# Admin user(s) — format: name:password  (separate multiple with ;)
+USERS=alice:changeme
+
+# Database password
+POSTGRES_PASSWORD=changeme
+
+# API key for external integrations
+API_KEY=changeme
+```
+
+Common optional settings:
+
+```env
+# Port (default: 8080)
+HTTP_PORT=8080
+
+# Timezone for scheduled scans (default: Europe/Lisbon)
+TZ=Europe/London
+
+# Hardware acceleration: qsv | vaapi | v4l2m2m | none
+HWACCEL=qsv
+
+# Days before Bin items are permanently deleted (default: 30)
+TRASH_DAYS=30
+```
+
+See [`.env.example`](.env.example) for the full list of options.
+
+---
+
+`docker-compose.yml` — what it does by default:
+
+```yaml
+services:
+  db:         # PostgreSQL 16, data stored in ./pgdata
+  phos:       # Phos app, built from Dockerfile
+    ports:
+      - "8080:8080"       # change with HTTP_PORT
+    volumes:
+      - ./data:/data      # thumbnails and session data
+      - ./plugins:/plugins  # your plugin folders
+      - $MEDIA_DIR:/media   # your photos and videos (read-write for Bin/Move)
+    devices:
+      - /dev/dri:/dev/dri   # Intel/AMD GPU for transcoding
+                            # Raspberry Pi: replace with /dev/video10-12
+                            # No GPU: remove and set HWACCEL=none
+```
 
 **2. Start**
 
