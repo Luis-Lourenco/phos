@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -321,7 +322,7 @@ func (a *App) handleAdminLibraries(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Strings(users)
-	writeJSON(w, 200, map[string]any{"libraries": out, "users": users, "media_roots": a.cfg.MediaRoots})
+	writeJSON(w, 200, map[string]any{"libraries": out, "users": users, "media_roots": a.cfg.MediaRoots, "scan_all": a.scanAllJSON(time.Now())})
 }
 
 func (a *App) uniqueSlug(name string, selfID int) string {
@@ -538,6 +539,88 @@ func nextScan(l *Library, now time.Time) *time.Time {
 	return nil
 }
 
+// ---------- "scan all" schedule ----------
+//
+// Besides each library's own schedule, all enabled libraries can be scanned together on one
+// schedule (Admin → Libraries & scan → Schedule, next to Scan all). Kept in meta as JSON.
+
+type scanAllSchedule struct {
+	Schedule      string     `json:"schedule"` // off | interval | daily
+	IntervalHours int        `json:"interval_hours"`
+	DailyHour     int        `json:"daily_hour"`
+	Last          *time.Time `json:"last,omitempty"` // when it last started the scans
+}
+
+func (a *App) scanAll() scanAllSchedule {
+	s := scanAllSchedule{Schedule: "off", IntervalHours: 24, DailyHour: 3}
+	var raw string
+	if a.db.QueryRow(`SELECT value FROM meta WHERE key='scan_all'`).Scan(&raw) == nil {
+		json.Unmarshal([]byte(raw), &s)
+	}
+	return s
+}
+
+func (a *App) saveScanAll(s scanAllSchedule) error {
+	raw, _ := json.Marshal(s)
+	_, err := a.db.Exec(`INSERT INTO meta (key, value) VALUES ('scan_all', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, string(raw))
+	return err
+}
+
+// as a library, so nextScan works for it too
+func (s scanAllSchedule) lib() *Library {
+	return &Library{Enabled: true, Schedule: s.Schedule, IntervalHours: s.IntervalHours, DailyHour: s.DailyHour, LastStarted: s.Last}
+}
+
+func (a *App) scanAllJSON(now time.Time) map[string]any {
+	s := a.scanAll()
+	m := map[string]any{"schedule": s.Schedule, "interval_hours": s.IntervalHours, "daily_hour": s.DailyHour, "last_at": s.Last}
+	if nx := nextScan(s.lib(), now); nx != nil {
+		m["next_at"] = nx
+	}
+	return m
+}
+
+// PUT /api/v1/admin/scan-schedule {schedule, interval_hours, daily_hour}
+func (a *App) handleScanSchedule(w http.ResponseWriter, r *http.Request) {
+	var in scanAllSchedule
+	if err := readJSON(r, &in); err != nil {
+		jsonErr(w, 400, "bad request")
+		return
+	}
+	switch in.Schedule {
+	case "", "off":
+		in.Schedule = "off"
+	case "interval":
+		if in.IntervalHours < 1 || in.IntervalHours > 24*30 {
+			jsonErr(w, 400, "interval must be 1 to 720 hours")
+			return
+		}
+	case "daily":
+		if in.DailyHour < 0 || in.DailyHour > 23 {
+			jsonErr(w, 400, "hour must be 0 to 23")
+			return
+		}
+	default:
+		jsonErr(w, 400, "schedule must be off, interval or daily")
+		return
+	}
+	if in.IntervalHours == 0 {
+		in.IntervalHours = 24
+	}
+	old := a.scanAll()
+	in.Last = old.Last
+	if in.Schedule == "interval" && (old.Schedule != "interval" || in.Last == nil) {
+		now := time.Now() // count the interval from now, not "due at once"
+		in.Last = &now
+	}
+	if err := a.saveScanAll(in); err != nil {
+		jsonErr(w, 500, err.Error())
+		return
+	}
+	log.Printf("scan-all schedule set to %s by %s", in.Schedule, currentUser(r).Name)
+	writeJSON(w, 200, a.scanAllJSON(time.Now()))
+}
+
 // schedulerLoop checks every minute which libraries are due.
 func (a *App) schedulerLoop(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
@@ -549,6 +632,18 @@ func (a *App) schedulerLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		now := time.Now()
+		if sa := a.scanAll(); sa.Schedule != "off" {
+			if nx := nextScan(sa.lib(), now); nx != nil && !nx.After(now) && !(sa.Schedule == "daily" && now.Sub(*nx) > time.Hour) {
+				log.Printf("scheduled scan: all libraries")
+				for _, l := range a.libs.All() {
+					if l.Enabled {
+						a.scanner.Enqueue(l.Slug)
+					}
+				}
+				sa.Last = &now
+				a.saveScanAll(sa)
+			}
+		}
 		for _, l := range a.libs.All() {
 			nx := nextScan(l, now)
 			if nx == nil || nx.After(now) {

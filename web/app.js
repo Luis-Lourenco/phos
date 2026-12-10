@@ -222,7 +222,7 @@ async function addToPlaylist(ids) { return pickLists('playlist', ids); }
 async function addToCollection(ids) { return pickLists('collection', ids); }
 
 function albumCardHTML(ch, letter, sub) {
-  return `<a class="card${S.asel.has(ch.id) ? ' sel' : ''}" href="#/folder/${ch.id}" data-folder="${ch.id}"${letter ? ` data-letter="${letter}"` : ''}>
+  return `<a class="card${S.asel.has(ch.id) ? ' sel' : ''}" href="#/folder/${ch.id}" data-folder="${ch.id}"${letter ? ` data-letter="${letter}"` : ''} data-photos="${ch.photos || 0}" data-videos="${ch.videos || 0}" data-count="${ch.count || 0}">
     <div class="cover">${ch.cover_id ? `<img loading="lazy" src="${thumbUrl(ch.cover_id)}" alt="">` : `<span class="empty">${t('No preview')}</span>`}${countBadge(ch)}<span class="abox">${icon('check')}</span></div>
     <div class="t"><b>${esc(ch.name)}</b>${sub ? `<span>${esc(sub)}</span>` : (ch.year ? `<span>${ch.year}</span>` : '')}</div>
   </a>`;
@@ -441,14 +441,11 @@ function renderLogin(err = '') {
 
 // ---------------------------------------------------------------- shell
 function renderShell() {
-  const q = pref('quality', 'orig');
   $('#app').innerHTML = `
   <header class="topbar">
     <a class="brand" href="#/" aria-label="Phos home"><img src="/icon.svg" alt="">${WORDMARK}</a>
     <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
     <a id="scanpill" class="scanpill" hidden></a>
-    <label class="inline" title="${t('Default streaming quality on this device')}">${icon('wifi')}<span class="qsel-label">${t('Streaming quality')}</span>
-      <select id="qsel" aria-label="${t('Streaming quality')}">${Object.keys(QUALITY).map(k => `<option value="${k}" ${k === q ? 'selected' : ''}>${qName(k)}</option>`).join('')}</select></label>
     <button class="avatar" id="userbtn" aria-label="${t('Account: {name}', { name: esc(S.me.name) })}">${esc(S.me.name[0].toUpperCase())}</button>
   </header>
   <div class="layout">
@@ -462,11 +459,10 @@ function renderShell() {
     <a href="${S.me.admin ? '#/admin' : '#/settings'}" data-nav="admin">${icon(S.me.admin ? 'scan' : 'gear')}${S.me.admin ? t('Admin') : t('More')}</a>
   </nav>`;
   S.shell = true;
-  $('#qsel').addEventListener('change', e => { setPref('quality', e.target.value); toast(t('Default quality: {q}', { q: qName(e.target.value) })); });
   $('#userbtn').addEventListener('click', async () => {
     const v = await modal(`<h2>${esc(S.me.name)}</h2><p>${S.me.admin ? t('Administrator') : t('User')} · ${t('transcoding')}: ${esc(S.me.hwaccel)}<br><span class="mono muted" style="font-size:12px">Phos ${esc(revLabel())}</span></p><div class="list">
       ${S.me.admin ? `<button data-v="admin"><span>${t('Libraries &amp; scan')}</span></button><button data-v="tools"><span>${t('Tools')}</span></button><button data-v="users"><span>${t('Users')}</span></button><button data-v="system"><span>${t('System &amp; performance')}</span></button><button data-v="trash"><span>${t('Bin')}</span></button>` : ''}
-      <button data-v="__display"><span>${t('Display')}</span><span class="muted" style="font-size:13px">${t(SORT_LABEL[pref('sort', 'asc')] || 'Name A–Z')} · ${pref('size', 100)}</span></button>
+      <button data-v="__display"><span>${t('Display')}</span><span class="muted" style="font-size:13px">${t(SORT_LABEL[pref('sort', 'asc')] || 'Name A–Z')} · ${pref('size', 100)} · ${qName(pref('quality', 'orig'))}</span></button>
       <button data-v="__lang"><span>${t('Language')}</span><span class="muted" style="font-size:13px">${esc(S.me.lang ? LANGS[S.me.lang] : t('Automatic'))}</span></button>
       <button data-v="__pin"><span>${t('Privacy PIN')}</span><span class="muted" style="font-size:13px">${S.me.pin ? t('On') + ' · ' + lockLabel(S.me.lock_minutes) : t('Off')}</span></button>
       ${S.me.pin ? `<button data-v="__lock"><span>${t('Lock now')}</span>${icon('lock')}</button>` : ''}
@@ -709,11 +705,12 @@ async function viewFolder(id, fromLib) {
   const sub = [f.year || '', f.location ? esc(f.location) : ''].filter(Boolean).join(' · ');
   const firstLetter = n => { const c = (n || '').trim().charAt(0).toUpperCase(); return c >= 'A' && c <= 'Z' ? c : '#'; };
   const have = new Set(f.children.map(ch => firstLetter(ch.name)));
-  const showRail = f.children.length >= 6; // A–Z for the albums: library top level and any album with 6+ sub-albums
+  const showRail = f.children.length >= 6; // A–Z and filters for the albums: library top level and any album with 6+ sub-albums
   const children = f.children.length ? `
     <section style="display:flex;flex-direction:column;gap:12px" id="albums">
-      <h2 class="section">${f.is_root ? t('Albums') : t('Sub-albums')} <span id="albumcount">${nf(f.children.length)}</span>
+      <div class="albumhead"><h2 class="section">${f.is_root ? t('Albums') : t('Sub-albums')} <span id="albumcount">${nf(f.children.length)}</span>
         <button class="btn ghost small" data-act="aletter" data-v="" id="albumclear" hidden style="margin-left:8px;color:var(--accent)">${t('Show all')}</button></h2>
+        ${showRail ? albumFilterMenus(f.children) : ''}</div>
       <div class="gridwrap">
         <div class="cards" id="albumcards" style="flex:1 1 auto;min-width:0">${f.children.map(ch => albumCardHTML(ch, firstLetter(ch.name))).join('')}</div>
         ${showRail ? `<nav class="rail" id="arail" aria-label="${t('Show albums starting with')}">${'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(L =>
@@ -733,18 +730,54 @@ async function viewFolder(id, fromLib) {
     const L = q.has('al') ? q.get('al') : pref(key, '');
     if (L && !q.has('al')) { try { history.replaceState(history.state, '', withQ({ al: L })); } catch {} }
     S.albumKey = key;
+    // The content and size filters, also remembered (in the URL and per library / album).
+    for (const [qk, pk] of [['ac', key + '.c'], ['as', key + '.s']]) {
+      const v = q.has(qk) ? q.get(qk) : pref(pk, '');
+      if (v && !q.has(qk)) { try { history.replaceState(history.state, '', withQ({ [qk]: v })); } catch {} }
+    }
+    redrawAlbumFilters();
     applyAlbumLetter(L);
   } else S.albumKey = null;
 }
 
-// Album A–Z: show only albums whose name starts with the letter ('' = all).
+function redrawAlbumFilters() {
+  const box = $('.albumfilters'); if (!box) return;
+  const children = $$('#albumcards .card').map(c => c.dataset);
+  box.outerHTML = albumFilterMenus(children);
+}
+
+// Album filters by what is inside: photos only, videos only, both; and more than N items.
+const ALBUM_CONTENT = [['', 'All albums'], ['photos', 'Photos only'], ['videos', 'Videos only'], ['both', 'Photos and videos']];
+const ALBUM_SIZE = [['', 'Any size'], ['50', 'More than 50'], ['100', 'More than 100'], ['200', 'More than 200']];
+function albumMatches(c, content, min) {
+  const p = +c.photos || 0, v = +c.videos || 0, n = +c.count || 0;
+  if (content === 'photos' && !(p > 0 && v === 0)) return false;
+  if (content === 'videos' && !(v > 0 && p === 0)) return false;
+  if (content === 'both' && !(p > 0 && v > 0)) return false;
+  return !min || n > +min;
+}
+function albumFilterMenus(children) {
+  const q = route().q;
+  const content = q.get('ac') || '', min = q.get('as') || '';
+  const menu = (chg, list, cur, label, icn, count) => `<label class="chip chipsel${cur ? ' on' : ''}" title="${t(label)}">${icon(icn)}<span>${t(list.find(x => x[0] === cur)?.[1] || list[0][1])}</span>
+    <select data-chg="${chg}" aria-label="${t(label)}">${list.map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${t(l)}${k ? ' · ' + nf(count(k)) : ''}</option>`).join('')}</select>${icon('down')}</label>`;
+  return `<div class="albumfilters">
+    ${menu('acontent', ALBUM_CONTENT, content, 'What the album holds', 'image', k => children.filter(c => albumMatches(c, k, min)).length)}
+    ${menu('asize', ALBUM_SIZE, min, 'How many photos and videos', 'stack', k => children.filter(c => albumMatches(c, content, k)).length)}
+  </div>`;
+}
+
+// Album A–Z and filters: show only albums whose name starts with the letter ('' = all) and
+// that match the content and size menus.
 function applyAlbumLetter(L) {
   const cards = $$('#albumcards .card'); if (!cards.length) return;
+  const q = route().q, content = q.get('ac') || '', min = q.get('as') || '';
   let n = 0;
-  cards.forEach(c => { const on = !L || c.dataset.letter === L; c.hidden = !on; if (on) n++; });
+  cards.forEach(c => { const on = (!L || c.dataset.letter === L) && albumMatches(c.dataset, content, min); c.hidden = !on; if (on) n++; });
   $$('#arail button').forEach(b => { b.classList.toggle('cur', b.dataset.v === L); b.setAttribute('aria-pressed', b.dataset.v === L); });
-  const cnt = $('#albumcount'); if (cnt) cnt.textContent = L ? `${t('{n} of {total}', { n: nf(n), total: nf(cards.length) })} · ${L}` : nf(cards.length);
-  const clr = $('#albumclear'); if (clr) clr.hidden = !L;
+  const filtered = L || content || min;
+  const cnt = $('#albumcount'); if (cnt) cnt.textContent = filtered ? `${t('{n} of {total}', { n: nf(n), total: nf(cards.length) })}${L ? ' · ' + L : ''}` : nf(cards.length);
+  const clr = $('#albumclear'); if (clr) clr.hidden = !filtered;
 }
 
 async function viewPlaylists() {
@@ -796,25 +829,32 @@ async function viewSettings() {
     <select id="langsel" aria-label="${t('Language')}">${langOptions(S.me.lang || '')}</select>
     <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn" data-act="display">${t('Display')}</button><button class="btn" data-act="changepw">${t('Change password')}</button><button class="btn" data-act="pinsettings">${icon('lock')}${t('Privacy PIN')}</button>
     <button class="btn" data-act="logout">${icon('logout')}${t('Sign out')}</button></div></div>`;
-  $('#qsel2').addEventListener('change', e => { setPref('quality', e.target.value); $('#qsel').value = e.target.value; toast(t('Saved')); });
+  $('#qsel2').addEventListener('change', e => { setPref('quality', e.target.value); toast(t('Saved')); });
   $('#langsel').addEventListener('change', e => saveLanguage(e.target.value));
 }
 
 // ---------------------------------------------------------------- browse (grid)
 const VIDEO_FILTERS = ['video', '4K', 'FHD', 'HD', 'SD'];
+// Video length buttons: key (the "len" parameter), label, tooltip.
+const DUR_BANDS = [
+  ['lt1', '< 1 min', 'Videos under 1 minute'],
+  ['1-3', '1–3 min', 'Videos of 1 to 3 minutes'],
+  ['3-5', '3–5 min', 'Videos of 3 to 5 minutes'],
+  ['gt5', '> 5 min', 'Videos over 5 minutes'],
+];
 const SORT_LABEL = { asc: 'Name A–Z', desc: 'Name Z–A', dur: 'Longest first', dur_asc: 'Shortest first' };
 async function viewBrowse(opt) {
   const r = route();
   const page = Math.max(1, +r.q.get('page') || 1);
   const filter = r.q.get('filter') || 'all';
-  const maxdur = ['60', '180', '300'].includes(r.q.get('maxdur')) ? r.q.get('maxdur') : '';
+  const lenBand = DUR_BANDS.some(([k]) => k === r.q.get('len')) ? r.q.get('len') : '';
   // Only videos on screen (video or quality filter, a length button, a Videos library):
   // sorted by length, longest first, unless chosen otherwise (remembered per device).
-  const videoMode = !opt.noSort && (VIDEO_FILTERS.includes(filter) || !!maxdur || opt.kind === 'videos');
+  const videoMode = !opt.noSort && (VIDEO_FILTERS.includes(filter) || !!lenBand || opt.kind === 'videos');
   const sort = opt.noSort ? 'asc' : (r.q.get('sort') || (videoMode ? pref('vsort', 'dur') : pref('sort', 'asc')));
   const size = pref('size', 100);
   const params = new URLSearchParams({ ...opt.scope, page, size, filter, sort });
-  if (maxdur) params.set('maxdur', maxdur);
+  if (lenBand) params.set('len', lenBand);
   const nameSort = sort === 'asc' || sort === 'desc';
   const data = await api('/api/v1/items?' + params);
   S.items = data.items;
@@ -826,11 +866,15 @@ async function viewBrowse(opt) {
     [['all', t('All')], ['photo', t('Photos')], ['video', t('Videos')], ['4K', '4K'], ['FHD', 'Full HD'], ['HD', 'HD'], ['SD', 'SD']];
   const chips = chipDefs.filter(([k]) => k === 'all' || k === filter || data.counts[k] > 0)
     .map(([k, l]) => `<button class="chip" data-act="filter" data-v="${k}" aria-pressed="${k === filter}">${l}<span class="c">${nf(data.counts[k])}</span></button>`).join('');
-  // Video length: shorter than 1, 3 or 5 minutes, and the sort order while only videos show.
+  // Video length bands (under 1 min, 1–3, 3–5, over 5), and the sort order while only videos show.
   const dc = data.dur_counts || {};
   const durChips = opt.kind === 'photos' || filter === 'photo' || !(data.counts.video > 0) ? '' :
-    `<span class="chipsep" aria-hidden="true"></span>` + [['60', 1], ['180', 3], ['300', 5]]
-      .map(([k, n]) => `<button class="chip" data-act="maxdur" data-v="${k}" aria-pressed="${k === maxdur}" title="${t('Videos up to {n} min', { n })}">≤ ${t('{n} min', { n })}<span class="c">${nf(dc[k] || 0)}</span></button>`).join('') +
+    `<span class="chipsep" aria-hidden="true"></span>` +
+    // One menu for the length (a native select: the phone's own picker), after the type filters.
+    `<label class="chip chipsel${lenBand ? ' on' : ''}" title="${t('Video length')}">${icon('video')}<span>${lenBand ? `${t(DUR_BANDS.find(b => b[0] === lenBand)[1])}<span class="c">${nf(dc[lenBand] || 0)}</span>` : t('Any length')}</span><select data-chg="len" aria-label="${t('Video length')}">
+      <option value="">${t('Any length')}</option>
+      ${DUR_BANDS.map(([k, label, title]) => `<option value="${k}" ${k === lenBand ? 'selected' : ''}>${t(label)} · ${nf(dc[k] || 0)}</option>`).join('')}
+    </select>${icon('down')}</label>` +
     (videoMode ? `<button class="chip sortchip" data-act="vsort" data-v="${sort}" title="${t('Sort')}">${icon('sort')}${SORT_LABEL[sort] ? t(SORT_LABEL[sort]) : t('Name A–Z')}</button>` : '');
 
   const pages = Math.max(1, Math.ceil(data.total / size));
@@ -915,9 +959,9 @@ function runAct(act) {
 
 // Display settings that apply to every grid on this device.
 async function displaySettings() {
-  const sort = pref('sort', 'asc'), size = pref('size', 100), vsort = pref('vsort', 'dur');
+  const sort = pref('sort', 'asc'), size = pref('size', 100), vsort = pref('vsort', 'dur'), quality = pref('quality', 'orig');
   let picked = null;
-  const grab = e => { if (e.target.closest?.('[data-v="save"]')) picked = { sort: $('#ds_sort')?.value, vsort: $('#ds_vsort')?.value, size: +$('#ds_size')?.value }; };
+  const grab = e => { if (e.target.closest?.('[data-v="save"]')) picked = { sort: $('#ds_sort')?.value, vsort: $('#ds_vsort')?.value, size: +$('#ds_size')?.value, quality: $('#ds_quality')?.value }; };
   document.addEventListener('click', grab, true);
   const v = await modal(`<h2>${t('Display')}</h2>
     <form style="display:flex;flex-direction:column;gap:14px">
@@ -927,6 +971,8 @@ async function displaySettings() {
         <select id="ds_vsort">${['dur', 'dur_asc', 'asc', 'desc'].map(k => `<option value="${k}" ${k === vsort ? 'selected' : ''}>${t(SORT_LABEL[k])}</option>`).join('')}</select></label>
       <label class="field" style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">${t('Items per page')}
         <select id="ds_size">${[50, 100, 150, 200, 250, 500].map(n => `<option ${n === size ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label class="field" style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">${t('Streaming quality')}
+        <select id="ds_quality">${Object.keys(QUALITY).map(k => `<option value="${k}" ${k === quality ? 'selected' : ''}>${qName(k)}</option>`).join('')}</select></label>
       <p class="muted" style="margin:0;font-size:12px">${t('Saved on this device.')}</p>
     </form>
     <div class="acts"><button class="btn" data-v="">${t('Cancel')}</button><button class="btn primary" data-v="save">${t('Save')}</button></div>`);
@@ -935,6 +981,7 @@ async function displaySettings() {
   setPref('sort', SORT_LABEL[picked.sort] ? picked.sort : 'asc');
   setPref('vsort', SORT_LABEL[picked.vsort] ? picked.vsort : 'dur');
   setPref('size', [50, 100, 150, 200, 250, 500].includes(picked.size) ? picked.size : 100);
+  if (QUALITY[picked.quality]) setPref('quality', picked.quality);
   toast(t('Saved'));
   if (S.ctx?.data) nav(withQ({ sort: null, page: null, at: null }));
 }
@@ -1009,7 +1056,7 @@ function renderSelBar() {
     ${admin && inLib && n >= 2 && !a && [...S.sel].every(id => S.items.find(x => x.id === id)?.kind === 'video') ? B('sel-join', 'join', 'Join videos', 'Join') : ''}
     ${admin && inLib && a >= 2 && !n ? B('asel-merge', 'merge', 'Merge', 'Merge') : ''}
     ${admin && a === 1 && !n ? B('asel-edit', 'edit', 'Rename', 'Edit') : ''}
-    ${admin && a && !n ? B('asel-tools', 'tools', 'Tools', 'Run tool') : ''}
+    ${admin && inLib && (a || n) ? B('asel-tools', 'tools', 'Tools', 'Run tool') : ''}
     ${a === 1 && !n ? B('asel-cover', 'shuffle', 'Cover', 'Cover') : ''}
     ${admin && (n || a) ? B('sel-delete', 'trash', 'Delete', 'Delete', ' danger') : ''}
   </div></div>`;
@@ -1084,7 +1131,6 @@ async function onContentClick(e) {
     switch (act) {
       case 'filter': nav(withQ({ filter: b.dataset.v === 'all' ? null : b.dataset.v, page: null, at: null })); break;
       case 'page': nav(withQ({ page: b.dataset.v, at: null })); break;
-      case 'maxdur': nav(withQ({ maxdur: route().q.get('maxdur') === b.dataset.v ? null : b.dataset.v, page: null, at: null })); break;
       case 'vsort': { // longest first → shortest first → name A–Z
         const order = ['dur', 'dur_asc', 'asc'];
         const next = order[(order.indexOf(b.dataset.v) + 1) % order.length];
@@ -1095,6 +1141,11 @@ async function onContentClick(e) {
       case 'aletter': {
         const cur = route().q.get('al') || '';
         const L = b.dataset.v === cur ? '' : b.dataset.v;
+        if (b.id === 'albumclear') { // Show all: also clear the content and size menus
+          try { history.replaceState(history.state, '', withQ({ al: null, ac: null, as: null })); } catch {}
+          if (S.albumKey) { setPref(S.albumKey, ''); setPref(S.albumKey + '.c', ''); setPref(S.albumKey + '.s', ''); }
+          redrawAlbumFilters(); applyAlbumLetter(''); break;
+        }
         try { history.replaceState(history.state, '', withQ({ al: L || null })); } catch {}
         if (S.albumKey) setPref(S.albumKey, L);
         applyAlbumLetter(L);
@@ -1148,17 +1199,31 @@ async function onContentClick(e) {
       case 'pagemenu': await pageMenu(); break;
       case 'display': await displaySettings(); break;
       case 'asel-merge': { const ids = [...S.asel], lib = S.ctx?.libId; exitAlbumSelect(); await taskEditor('album-merge', { libId: lib, albums: ids }); break; }
-      case 'asel-tools': if (S.asel.size > 1) {
-        const ids = [...S.asel], lib = S.ctx?.libId;
+      case 'asel-tools': {
+        const albums = [...S.asel], items = [...S.sel], lib = S.ctx?.libId;
+        if (albums.length === 1 && !items.length) { // one album: every tool, on that album
+          const card = $(`.card[data-folder="${albums[0]}"] .t b`); const nm = card ? card.textContent : '';
+          exitAlbumSelect(); await chooseTool(albums[0], nm); break;
+        }
+        // Several albums and/or photos and videos: the tools run on just these.
         if (!S.plugins) S.plugins = (await api('/api/v1/admin/plugins')).plugins;
-        const multi = S.plugins.filter(x => x.scope === 'albums' && !x.error);
-        const v = await modal(`<h2>${t('Tools for {n} albums', { n: ids.length })}</h2><div class="list">
-          ${multi.map(x => `<button data-v="${esc(x.id)}"><span>${icon('tools')} ${esc(t(x.name))}</span></button>`).join('')}</div>
-          <p class="muted" style="margin:0;font-size:13px">${t('The other tools work on one album or a whole library.')}</p>
+        const onlyVideos = items.length >= 2 && !albums.length && items.every(id => S.items.find(x => x.id === id)?.kind === 'video');
+        const ok = S.plugins.filter(x => !x.error && (x.scope === 'albums' ? albums.length >= 2 && !items.length : x.id !== 'video-join' || onlyVideos));
+        const what = selLabel(albums.length, items.length);
+        const v = await modal(`<h2>${t('Tools for {what}', { what })}</h2><div class="list">
+          ${ok.map(x => `<button data-v="${esc(x.id)}"><span>${icon('tools')} ${esc(t(x.name))}</span></button>`).join('')}</div>
+          <p class="muted" style="margin:0;font-size:13px">${t('They work on the selection only (albums with their sub-albums).')}</p>
           <div class="acts"><button class="btn" data-v="">${t('Cancel')}</button></div>`);
-        if (v) { exitSelect(); await taskEditor(v, { libId: lib, albums: ids }); }
+        if (!v) break;
+        exitSelect();
+        if (v === 'video-join') { // the joiner has its own way of taking chosen videos
+          const r = await api('/api/v1/admin/tasks', { method: 'POST', body: { plugin: 'video-join', library_id: lib, folder_id: 0, params: { videos: items } } });
+          go('#/task/' + r.id); break;
+        }
+        if (S.plugins.find(x => x.id === v)?.scope === 'albums') await taskEditor(v, { libId: lib, albums });
+        else await taskEditor(v, { libId: lib, scopeAlbums: albums, scopeItems: items });
         break;
-      } else { const id = [...S.asel][0]; const card = $(`.card[data-folder="${id}"] .t b`); const nm = card ? card.textContent : ''; exitAlbumSelect(); await chooseTool(id, nm); break; }
+      }
       case 'tool-new': await taskEditor(b.dataset.id); break;
       case 'tool-reload': await api('/api/v1/admin/plugins?reload=1'); S.plugins = null; toast(t('Plugins reloaded')); render(); break;
       case 'task-run': await taskCommand('run'); break;
@@ -1166,7 +1231,7 @@ async function onContentClick(e) {
       case 'task-undo': await taskCommand('undo'); break;
       case 'review-play': await reviewPlay(+b.dataset.id); break;
       case 'qplay': { // every flagged video on this page, starting with this one
-        const list = (S.task?.d.actions || []).filter(x => x.why && x.media_id);
+        const list = (S.task?.d.actions || []).filter(x => Array.isArray(x.why) && x.media_id);
         const i = list.findIndex(x => x.id === +b.dataset.id);
         openViewer(list.map(x => ({ id: x.media_id, name: x.after.split('/').pop(), kind: 'video', duration: x.duration || 0 })), Math.max(0, i));
         break;
@@ -1178,6 +1243,7 @@ async function onContentClick(e) {
       case 'task-page': nav(withQ({ page: b.dataset.v })); break;
       case 'task-tick': await api(`/api/v1/admin/tasks/${S.task.id}/actions`, { method: 'POST', body: { all: true, include: b.dataset.v === '1' } }); await viewTask(S.task.id); break;
       case 'logout': await api('/api/v1/logout', { method: 'POST' }).catch(() => {}); S.me = null; location.hash = '#/login'; render(); break;
+      case 'scanall-sched': if (await scanAllSchedule()) { toast(t('Saved')); render(); } break;
       case 'lib-add': { const r = await libraryEditor(null, S.adminLibs); if (r) { toast(t('Library added, scan started')); S.scan = await api('/api/v1/scan/status'); renderScanMini(); await refreshSidebar(); render(); } break; }
       case 'lib-edit': { const l = S.adminLibs.libraries.find(x => x.id === +b.dataset.id); const r = await libraryEditor(l, S.adminLibs); if (r) { toast(r === 'deleted' ? t('Library deleted') : t('Library saved')); await refreshSidebar(); render(); } break; }
       case 'rebuildthumbs': {
@@ -1203,6 +1269,14 @@ function onContentChange(e) {
   const s = e.target.closest('[data-chg]'); if (!s) return;
   if (s.dataset.chg === 'size') { setPref('size', +s.value); nav(withQ({ page: null, at: null })); }
   if (s.dataset.chg === 'sort') nav(withQ({ sort: s.value === 'asc' ? null : s.value, page: null, at: null }));
+  if (s.dataset.chg === 'len') nav(withQ({ len: s.value || null, page: null, at: null }));
+  if (s.dataset.chg === 'acontent' || s.dataset.chg === 'asize') { // album filters: no reload, only show/hide cards
+    const qk = s.dataset.chg === 'acontent' ? 'ac' : 'as';
+    try { history.replaceState(history.state, '', withQ({ [qk]: s.value || null })); } catch {}
+    if (S.albumKey) setPref(S.albumKey + (qk === 'ac' ? '.c' : '.s'), s.value);
+    redrawAlbumFilters();
+    applyAlbumLetter(route().q.get('al') || '');
+  }
   if (s.dataset.chg === 'task-include') {
     api(`/api/v1/admin/tasks/${S.task.id}/actions`, { method: 'POST', body: { ids: [+s.dataset.id], include: s.checked } })
       .then(() => { s.closest('tr').classList.toggle('off', !s.checked); }).catch(er => { toast(er.message); s.checked = !s.checked; });
@@ -1678,6 +1752,50 @@ function mountPlayer(stage, m, v) {
 }
 
 // ---------------------------------------------------------------- admin
+// The schedule for scanning all libraries together (next to Scan all).
+async function scanAllSchedule() {
+  const cur = S.adminLibs?.scan_all || { schedule: 'off', interval_hours: 24, daily_hour: 3 };
+  const st = { schedule: cur.schedule || 'off', interval_hours: cur.interval_hours || 24, daily_hour: cur.daily_hour ?? 3 };
+  return new Promise(resolve => {
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg';
+    document.body.appendChild(bg);
+    let err = '';
+    const close = v => { bg.remove(); resolve(v); };
+    const draw = () => {
+      bg.innerHTML = `<form class="modal" role="dialog" aria-modal="true" novalidate>
+        <h2>${t('Scan all libraries')}</h2>
+        <p class="muted" style="margin:0;font-size:13px">${t('Scans every enabled library, one after the other, on this schedule. Each library can still have its own schedule too.')}</p>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <select name="schedule" aria-label="${t('Schedule')}">
+            <option value="off" ${st.schedule === 'off' ? 'selected' : ''}>${t('Off (manual only)')}</option>
+            <option value="interval" ${st.schedule === 'interval' ? 'selected' : ''}>${t('Every few hours')}</option>
+            <option value="daily" ${st.schedule === 'daily' ? 'selected' : ''}>${t('Once a day')}</option>
+          </select>
+          ${st.schedule === 'interval' ? `<label class="inline">${t('every')}<input type="number" name="interval_hours" min="1" max="720" value="${st.interval_hours}" style="width:84px">${t('hours')}</label>` : ''}
+          ${st.schedule === 'daily' ? `<label class="inline">${t('at')}<select name="daily_hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === st.daily_hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>` : ''}
+        </div>
+        ${cur.last_at ? `<small class="muted">${t('Last started {when}', { when: timeAgo(cur.last_at) })}</small>` : ''}
+        <div class="formerr" role="alert">${esc(err)}</div>
+        <div class="acts"><button type="button" class="btn" data-x="cancel">${t('Cancel')}</button><button type="submit" class="btn primary">${t('Save')}</button></div>
+      </form>`;
+    };
+    const read = () => {
+      const f = $('form', bg);
+      st.schedule = f.schedule.value;
+      if (f.interval_hours) st.interval_hours = parseInt(f.interval_hours.value, 10) || 24;
+      if (f.daily_hour) st.daily_hour = +f.daily_hour.value;
+    };
+    bg.addEventListener('change', e => { if (e.target.name === 'schedule') { read(); draw(); } });
+    bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-x=cancel]')) close(false); });
+    bg.addEventListener('submit', async e => {
+      e.preventDefault(); read();
+      try { await api('/api/v1/admin/scan-schedule', { method: 'PUT', body: st }); close(true); }
+      catch (er) { err = er.message; draw(); }
+    });
+    draw();
+  });
+}
 function schedLabel(l) {
   if (l.schedule === 'interval') return t('Every {n} h', { n: l.interval_hours });
   if (l.schedule === 'daily') return t('Daily at {time}', { time: String(l.daily_hour).padStart(2, '0') + ':00' });
@@ -1699,12 +1817,13 @@ async function viewAdmin() {
   const libs = meta.libraries;
   $('#content').innerHTML = `
   <div class="page-head"><div class="info"><span class="eyebrow">${t('Admin')}</span><h1>${t('Libraries &amp; scanning')}</h1>
+    ${meta.scan_all?.schedule && meta.scan_all.schedule !== 'off' ? `<span class="muted" style="font-size:13px">${t('All libraries are scanned: {when}', { when: `<b style="color:var(--text)">${schedLabel(meta.scan_all)}</b>` })}${meta.scan_all.next_at ? ' · ' + t('next {when}', { when: shortWhen(meta.scan_all.next_at) }) : ''}</span>` : ''}
     <span class="muted" style="font-size:13px">${t('Folders available from <span class="mono" style="color:var(--text)">.env</span>:')} ${meta.media_roots.map(r => `<span class="mono" style="color:var(--text)">${esc(r)}</span>`).join(', ')} · ${t('Transcoding')}: <b style="color:var(--text)">${esc(S.me.hwaccel)}</b> · ${t('Version')} <b class="mono" style="color:var(--text)">${esc(revLabel())}</b></span></div>
     <div class="actions">
       <a class="btn" href="#/tools">${icon('tools')}${t('Tools')}</a>
       <a class="btn" href="#/users">${icon('users')}${t('Users')}</a>
       <a class="btn" href="#/system">${icon('gauge')}${t('System')}</a>
-      <button class="btn" data-act="scan" data-slug="all" ${libs.some(l => l.enabled) ? '' : 'disabled'}>${icon('scan')}${t('Scan all')}</button>
+      <span class="btngroup"><button class="btn" data-act="scan" data-slug="all" ${libs.some(l => l.enabled) ? '' : 'disabled'}>${icon('scan')}${t('Scan all')}</button><button class="btn" data-act="scanall-sched" title="${t('Schedule scanning all libraries')}" aria-label="${t('Schedule scanning all libraries')}">${icon('cal')}<span class="lbl">${meta.scan_all?.schedule && meta.scan_all.schedule !== 'off' ? schedLabel(meta.scan_all) : t('Schedule')}</span></button></span>
       <button class="btn primary" data-act="lib-add">${icon('plus')}${t('Add library')}</button>
     </div></div>
   ${libs.length ? `<div class="tablewrap"><table class="t libtable">
@@ -2195,6 +2314,7 @@ function statePill(s) { return `<span class="spill ${stateTone(s)}">${esc(t(TASK
 function scopeName(tk) {
   if (tk.plugin === 'album-move') return `${esc(tk.library)} → ${esc(tk.params?.dest_label || '')}`;
   if (tk.plugin === 'video-join' && tk.params?.videos?.length) return `${esc(tk.library)} · ${tn(tk.params.videos.length, '1 video', '{n} videos')}`;
+  if (tk.params?.scope_albums?.length || tk.params?.scope_items?.length) return `${esc(tk.library)} · ${t('selected')}: ${selLabel(tk.params.scope_albums?.length || 0, tk.params.scope_items?.length || 0)}`;
   return tk.folder ? `${esc(tk.library)} / ${esc(tk.folder)}` : `${esc(tk.library)} · ${t('whole library')}`;
 }
 
@@ -2235,6 +2355,11 @@ async function viewTools() {
   if (busy) S.toolsTimer = setTimeout(() => { if (route().parts[0] === 'tools' && !document.querySelector('.modal-bg')) viewTools().catch(() => {}); }, 3000);
 }
 
+// "2 albums · 5 items", for tools that run on a selection.
+function selLabel(a, n) {
+  return [a ? tn(a, '1 album', '{n} albums') : '', n ? tn(n, '1 item', '{n} items') : ''].filter(Boolean).join(' · ');
+}
+
 // Pick a tool for one album (from the album long-press bar).
 async function chooseTool(folderId, folderName) {
   if (!S.plugins) S.plugins = (await api('/api/v1/admin/plugins')).plugins;
@@ -2251,6 +2376,8 @@ async function taskEditor(pluginId, preset = {}) {
   const p = S.plugins.find(x => x.id === pluginId); if (!p) return;
   const libs = (await api('/api/v1/libraries')).filter(l => l.root_folder_id);
   const st = { libId: preset.libId || S.ctx?.libId || libs[0]?.id, folderId: preset.folderId || 0, folderName: preset.folderName || '', folders: null, q: '' };
+  // Started from a selection: the tool runs on those albums and files only.
+  const selScope = (preset.scopeAlbums?.length || preset.scopeItems?.length) ? { albums: preset.scopeAlbums || [], items: preset.scopeItems || [] } : null;
   // Tools that work on several albums (the Album merger): a list of albums and the one to merge into.
   const multi = p.scope === 'albums';
   if (multi) {
@@ -2299,7 +2426,9 @@ async function taskEditor(pluginId, preset = {}) {
       bg.innerHTML = `<form class="modal libform" role="dialog" aria-modal="true" style="max-width:600px" novalidate>
         <h2>${esc(t(p.name))}</h2>
         <p class="muted" style="margin:0;font-size:13px">${esc(t(p.description || ''))}</p>
-        ${multi ? whereAlbums(hits) : `<fieldset class="fld"><legend>${t('Where')}</legend>
+        ${multi ? whereAlbums(hits) : selScope ? `<fieldset class="fld"><legend>${t('Where')}</legend>
+          <div class="pathrow"><span>${icon('checkbox')} ${esc(libs.find(l => l.id === st.libId)?.name || '')} · ${t('selected')}: ${selLabel(selScope.albums.length, selScope.items.length)}</span></div>
+          ${selScope.albums.length ? `<small class="muted">${t('Albums include their sub-albums.')}</small>` : ''}</fieldset>` : `<fieldset class="fld"><legend>${t('Where')}</legend>
           <div class="row" style="gap:10px;flex-wrap:wrap">
             <select id="tp_lib" aria-label="${t('Library')}">${libs.map(l => `<option value="${l.id}" ${l.id === st.libId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
             <label class="inline radio"><input type="radio" name="tp_scope" value="lib" ${st.folderId || st.picking ? '' : 'checked'}>${t('Whole library')}</label>
@@ -2370,6 +2499,7 @@ async function taskEditor(pluginId, preset = {}) {
         if (multi && st.albums.length < 2) throw new Error(t('Choose at least two albums.'));
         const body = multi
           ? { plugin: p.id, library_id: st.libId, folder_id: st.into, params: { ...vals, albums: st.albums.map(a => a.id) }, auto_run: autoRun }
+          : selScope ? { plugin: p.id, library_id: st.libId, folder_id: 0, params: { ...vals, scope_albums: selScope.albums, scope_items: selScope.items }, auto_run: autoRun }
           : { plugin: p.id, library_id: st.libId, folder_id: st.folderId || 0, params: vals, auto_run: autoRun };
         const r = await api('/api/v1/admin/tasks', { method: 'POST', body });
         close(r.id); go('#/task/' + r.id);
@@ -2446,9 +2576,9 @@ async function viewTask(id) {
     <thead><tr>${canTick ? `<th style="width:44px"><span class="sr-only">${t('Include')}</span></th>` : ''}<th>${t('Action')}</th><th>${t('Before')}</th><th>${t('After')}</th><th style="text-align:right">${t('Size')}</th><th>${t('Status')}</th></tr></thead>
     <tbody>${d.actions.map(a => `<tr class="${a.state === 'excluded' ? 'off' : ''}">
       ${canTick ? `<td><input type="checkbox" data-chg="task-include" data-id="${a.id}" ${a.state === 'excluded' ? '' : 'checked'} aria-label="${t('Include this change')}"></td>` : ''}
-      <td style="white-space:nowrap;font-size:13px">${esc(t(TASK_KIND[a.kind] || a.kind))}${a.why && a.media_id ? `<div class="row reviewbtns"><button class="btn small" data-act="qplay" data-id="${a.id}">${icon('play')}${t('Play')}</button></div>` : ''}${a.state === 'review' ? `<div class="row reviewbtns"><button class="btn small" data-act="review-play" data-id="${a.id}">${icon('play')}${t('Play')}</button><button class="btn small primary" data-act="review-one" data-v="approve" data-id="${a.id}" aria-label="${t('Approve')}">${icon('check')}<span class="lbl">${t('Approve')}</span></button><button class="btn small" data-act="review-one" data-v="reject" data-id="${a.id}" aria-label="${t('Reject')}">${icon('x')}<span class="lbl">${t('Reject')}</span></button></div>` : ''}</td>
+      <td style="white-space:nowrap;font-size:13px">${esc(t(TASK_KIND[a.kind] || a.kind))}${Array.isArray(a.why) && a.media_id ? `<div class="row reviewbtns"><button class="btn small" data-act="qplay" data-id="${a.id}">${icon('play')}${t('Play')}</button></div>` : ''}${a.state === 'review' ? `<div class="row reviewbtns"><button class="btn small" data-act="review-play" data-id="${a.id}">${icon('play')}${t('Play')}</button><button class="btn small primary" data-act="review-one" data-v="approve" data-id="${a.id}" aria-label="${t('Approve')}">${icon('check')}<span class="lbl">${t('Approve')}</span></button><button class="btn small" data-act="review-one" data-v="reject" data-id="${a.id}" aria-label="${t('Reject')}">${icon('x')}<span class="lbl">${t('Reject')}</span></button></div>` : ''}</td>
       <td class="path">${esc(a.before)}</td>
-      <td class="path" style="color:var(--text)">${esc(a.after)}${a.why ? qualityNote(a) : ''}</td>
+      <td class="path" style="color:var(--text)">${esc(a.after)}${Array.isArray(a.why) ? qualityNote(a) : ''}</td>
       <td class="num">${a.size_before ? (a.size_after && a.size_after !== a.size_before ? `${fmtSize(a.size_before)} → ${fmtSize(a.size_after)}` : fmtSize(a.size_before)) : ''}</td>
       <td style="font-size:13px"><span class="astate ${a.state}">${esc(t(ACT_STATE[a.state] || a.state))}</span>${a.error ? `<div class="muted" style="font-size:12px;max-width:40ch">${esc(t(a.error))}</div>` : ''}
 </td></tr>`).join('')}</tbody></table></div>

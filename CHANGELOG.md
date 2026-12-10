@@ -4,6 +4,18 @@ All notable changes. Versions before 0.9.0 were released as **Atrium**.
 
 ## 0.12.0-dev (in progress)
 
+### 2026-12-10
+- **Security: HSTS.** Over HTTPS (also behind a proxy that sends `X-Forwarded-Proto: https`, such as Nginx Proxy Manager), Phos sends `Strict-Transport-Security: max-age=31536000`, so browsers stop using plain HTTP for it.
+- **Security: Content Security Policy** on every response (scripts only from Phos, no inline scripts or eval, no framing by other sites; `blob:` only for HLS).
+- **Fonts are served by Phos** (`web/fonts/`, SIL OFL) instead of Google Fonts: no third-party request when opening the app (privacy, works without internet), and no external stylesheet without Subresource Integrity.
+- **Album filters:** next to the album count (library top level and albums with 6+ sub-albums), menus for **what the album holds** (photos only, videos only, photos and videos) and **size** (more than 50, 100 or 200), with counts. They combine with the A–Z rail and are remembered.
+- **Streaming quality moved** from the top bar to avatar menu → **Display**, so the top bar is clean.
+- **Video length is now one menu** after the type filters (instead of separate buttons), with bands: **< 1 min**, **1–3 min**, **3–5 min** and a new **> 5 min**, each showing only the videos of that length (before, they meant "up to"), and **Any length**. API: `len=lt1|1-3|3-5|gt5` replaces `maxdur`; `dur_counts` has the same keys.
+- **Scan all on a schedule:** next to **Scan all**, a **Schedule** button scans every enabled library every N hours or once a day, besides each library's own schedule. API: `PUT /api/v1/admin/scan-schedule`.
+- **Video joiner: join different kinds of video.** Selected videos that differ (codec, picture size, frame rate, sound) are now re-encoded into one H.264 MP4 instead of refused (option *Join different kinds of video by re-encoding*, on by default). Same-kind parts are still copied without re-encoding.
+- **Join from the selection bar now waits for your approval**, like the Tools form: settings a request leaves out get the tool's defaults.
+- **Tools on a selection:** select several albums and/or photos and videos, then **Tools**: every tool is offered and works on just the selection (albums with their sub-albums), not only the Album merger. Also for selected photos and videos, which had no Tools button. API: `scope_albums` / `scope_items` in a task's `params`.
+
 ### 2026-12-09
 - **Ready for GitHub** ([Luis-Lourenco/phos](https://github.com/Luis-Lourenco/phos)): AGPL-3.0 licence, README with screenshots, identity artwork and a complete API reference, CONTRIBUTING and SECURITY guides, issue and pull request templates, and `go test` in CI.
 

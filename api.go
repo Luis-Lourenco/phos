@@ -368,18 +368,25 @@ func (a *App) handleItems(w http.ResponseWriter, r *http.Request) {
 	if f := q.Get("filter"); f != "" && f != "all" {
 		total = counts[f]
 	}
-	// Video length: how many videos (with the current filter) last at most 1, 3 and 5 minutes,
-	// and "maxdur" shows only those.
-	var d1, d3, d5 int
-	if err := a.db.QueryRow(`SELECT count(*) FILTER (WHERE m.duration <= 60), count(*) FILTER (WHERE m.duration <= 180),
-		count(*) FILTER (WHERE m.duration <= 300)`+itemFrom+`WHERE `+where+` AND m.kind = 'video' AND m.duration > 0`, s.args...).Scan(&d1, &d3, &d5); err != nil {
+	// Video length bands (with the current filter): under 1 min, 1–3, 3–5 and over 5 minutes.
+	// "len" shows only one band.
+	bands := map[string]string{
+		"lt1": "m.duration < 60",
+		"1-3": "m.duration >= 60 AND m.duration < 180",
+		"3-5": "m.duration >= 180 AND m.duration < 300",
+		"gt5": "m.duration >= 300",
+	}
+	var b1, b3, b5, bl int
+	if err := a.db.QueryRow(`SELECT count(*) FILTER (WHERE `+bands["lt1"]+`), count(*) FILTER (WHERE `+bands["1-3"]+`),
+		count(*) FILTER (WHERE `+bands["3-5"]+`), count(*) FILTER (WHERE `+bands["gt5"]+`)`+itemFrom+`WHERE `+where+` AND m.kind = 'video' AND m.duration > 0`,
+		s.args...).Scan(&b1, &b3, &b5, &bl); err != nil {
 		jsonErr(w, 500, err.Error())
 		return
 	}
-	durCounts := map[string]int{"60": d1, "180": d3, "300": d5}
-	if md := q.Get("maxdur"); md == "60" || md == "180" || md == "300" {
-		where += " AND m.kind = 'video' AND m.duration > 0 AND m.duration <= " + md
-		total = durCounts[md]
+	durCounts := map[string]int{"lt1": b1, "1-3": b3, "3-5": b5, "gt5": bl}
+	if band, ok := bands[q.Get("len")]; ok {
+		where += " AND m.kind = 'video' AND m.duration > 0 AND " + band
+		total = durCounts[q.Get("len")]
 	}
 	order := "m.sort_name ASC, m.id ASC"
 	switch q.Get("sort") {

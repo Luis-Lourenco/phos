@@ -8,7 +8,8 @@
 //   - Selected videos: joined in the order they were recorded, if their formats match.
 //
 // Parts are joined without re-encoding (ffmpeg concat, streams copied), so it is fast and
-// lossless. The result must be as long as the parts together. It takes the first part's
+// lossless. Videos you select yourself that are not the same kind (another codec, size or
+// frame rate) are re-encoded into one H.264/AAC MP4 instead, if "reencode" is on (default). The result must be as long as the parts together. It takes the first part's
 // place (same Phos item); all parts go to the Bin, so Undo restores them.
 
 package main
@@ -50,6 +51,8 @@ func (videoJoiner) Info() PluginInfo {
 				Help: "The last frame of a part must look like the first frame of the next."},
 			{Key: "convert", Label: "Then make it play in every browser", Type: "bool", Default: true,
 				Help: "Joined videos that browsers can't play (for example .3gp from old phones) are converted to H.264 MP4 afterwards, in a Video optimiser task you can follow and undo."},
+			{Key: "reencode", Label: "Join different kinds of video by re-encoding", Type: "bool", Default: true,
+				Help: "For videos you select yourself: when they differ (codec, picture size, frame rate…), they become one H.264 MP4. Slower, with a very small loss of quality; smaller pictures get black bars. Videos the tool finds by itself are only joined when they are the same kind."},
 			{Key: "review", Label: "Let me check each joined video first", Type: "bool", Default: true,
 				Help: "The task stops when the joined videos are ready. Play each one, then approve it (it replaces the parts) or reject it (the parts stay)."},
 		},
@@ -60,6 +63,9 @@ func (videoJoiner) Info() PluginInfo {
 type joinInfo struct {
 	format string // codec, size, frame rate, pixel format, rotation, audio
 	dur    float64
+	w, h   int     // as shown (rotation applied)
+	fps    float64 //
+	audio  bool    //
 }
 
 func probeJoin(ctx context.Context, ffprobe, p string) (*joinInfo, error) {
@@ -95,6 +101,7 @@ func probeJoin(ctx context.Context, ffprobe, p string) (*joinInfo, error) {
 		return nil, err
 	}
 	var v, a []string
+	ji := &joinInfo{}
 	for _, s := range pr.Streams {
 		switch s.Type {
 		case "video":
@@ -105,15 +112,28 @@ func probeJoin(ctx context.Context, ffprobe, p string) (*joinInfo, error) {
 				}
 			}
 			v = append(v, fmt.Sprintf("%s/%s/%dx%d/%s/%s/r%s", s.Codec, s.Profile, s.W, s.H, s.Rate, s.PixFmt, rot))
+			ji.w, ji.h = s.W, s.H
+			if r, _ := strconv.Atoi(rot); r%180 != 0 {
+				ji.w, ji.h = s.H, s.W
+			}
+			if n, d, ok := strings.Cut(s.Rate, "/"); ok {
+				nf, _ := strconv.ParseFloat(n, 64)
+				df, _ := strconv.ParseFloat(d, 64)
+				if df > 0 {
+					ji.fps = nf / df
+				}
+			}
 		case "audio":
 			a = append(a, fmt.Sprintf("%s/%s/%d", s.Codec, s.SampleRate, s.Channels))
+			ji.audio = true
 		}
 	}
 	if len(v) != 1 {
 		return nil, fmt.Errorf("not a single-video file")
 	}
-	d, _ := strconv.ParseFloat(pr.Format.Duration, 64)
-	return &joinInfo{format: strings.Join(append(v, a...), "|"), dur: d}, nil
+	ji.dur, _ = strconv.ParseFloat(pr.Format.Duration, 64)
+	ji.format = strings.Join(append(v, a...), "|")
+	return ji, nil
 }
 
 // frameSig is a tiny grey picture (32×18) of the first or last frame.
@@ -226,6 +246,7 @@ func (videoJoiner) Plan(ctx context.Context, p *PlanCtx) ([]*Action, error) {
 		return a.Name < b.Name
 	}
 	var chains [][]joinPart
+	reencodeWhy := "" // set when the chosen videos differ: they are re-encoded into one MP4
 	if len(manual) > 0 {
 		// The chosen videos, wherever they are, in recording order (then by name).
 		var list []scopeMedia
@@ -233,6 +254,8 @@ func (videoJoiner) Plan(ctx context.Context, p *PlanCtx) ([]*Action, error) {
 			list = append(list, byFolder[f]...)
 		}
 		sort.SliceStable(list, func(i, j int) bool { return before(list[i], list[j]) })
+		_, hasRe := p.Params["reencode"]
+		allowRe := p.Bool("reencode") || !hasRe
 		var chain []joinPart
 		for _, m := range list {
 			ji, err := probeJoin(ctx, ffprobe, m.Abs)
@@ -240,8 +263,13 @@ func (videoJoiner) Plan(ctx context.Context, p *PlanCtx) ([]*Action, error) {
 				return nil, fmt.Errorf("%s can't be read: %v", m.Rel, err)
 			}
 			if len(chain) > 0 && ji.format != chain[0].info.format {
-				return nil, fmt.Errorf("%s and %s are not the same kind of video (%s), so they can't be joined without re-encoding",
-					chain[0].m.Name, m.Name, formatDiff(chain[0].info.format, ji.format))
+				if !allowRe {
+					return nil, fmt.Errorf("%s and %s are not the same kind of video (%s), so they can't be joined without re-encoding",
+						chain[0].m.Name, m.Name, formatDiff(chain[0].info.format, ji.format))
+				}
+				if reencodeWhy == "" {
+					reencodeWhy = formatDiff(chain[0].info.format, ji.format)
+				}
 			}
 			chain = append(chain, joinPart{m, ji})
 		}
@@ -322,9 +350,20 @@ func (videoJoiner) Plan(ctx context.Context, p *PlanCtx) ([]*Action, error) {
 		if path.Dir(first.Rel) == "." {
 			before = fmt.Sprintf("%s · %d parts · %s", strings.Join(names, " + "), len(ch), fmtDuration(total))
 		}
-		acts = append(acts, &Action{Kind: actJoinVideos, MediaID: first.ID, Before: before,
-			After:  fmt.Sprintf("%s · %s · one video", first.Rel, fmtDuration(total)),
-			Params: map[string]any{"parts": parts, "ids": ids, "name": first.Name, "total": total, "review": review, "convert": p.Bool("convert")}, SizeBefore: size, SizeAfter: size})
+		params := map[string]any{"parts": parts, "ids": ids, "name": first.Name, "total": total, "review": review, "convert": p.Bool("convert")}
+		after := fmt.Sprintf("%s · %s · one video", first.Rel, fmtDuration(total))
+		if reencodeWhy != "" {
+			// Not the same kind: one H.264 MP4, named after the first part.
+			name := strings.TrimSuffix(first.Name, path.Ext(first.Name)) + ".mp4"
+			if !strings.EqualFold(name, first.Name) && exists(filepath.Join(filepath.Dir(first.Abs), name)) {
+				name = strings.TrimSuffix(first.Name, path.Ext(first.Name)) + "-joined.mp4"
+			}
+			params["name"], params["reencode"], params["convert"] = name, true, false
+			params["differs"] = reencodeWhy
+			after = fmt.Sprintf("%s · %s · one video, re-encoded because they differ: %s", path.Join(path.Dir(first.Rel), name), fmtDuration(total), reencodeWhy)
+		}
+		acts = append(acts, &Action{Kind: actJoinVideos, MediaID: first.ID, Before: before, After: after,
+			Params: params, SizeBefore: size, SizeAfter: size})
 	}
 	p.Progress(len(media), len(media))
 	return acts, nil
@@ -360,6 +399,7 @@ func (r *TaskRunner) joinInto(ctx context.Context, lib *Library, a *actRow, tmp 
 	var list bytes.Buffer
 	var want float64
 	var lastMtime int64
+	var abss []string
 	for _, ps := range parts {
 		m, err := r.mediaByID(ps.id)
 		if err != nil {
@@ -370,6 +410,7 @@ func (r *TaskRunner) joinInto(ctx context.Context, lib *Library, a *actRow, tmp 
 		}
 		abs := filepath.Join(lib.Root(m.PathID), filepath.FromSlash(m.Rel))
 		fmt.Fprintf(&list, "file '%s'\n", strings.ReplaceAll(abs, "'", `'\''`))
+		abss = append(abss, abs)
 		want += ps.dur
 		lastMtime = m.Mtime
 	}
@@ -386,6 +427,13 @@ func (r *TaskRunner) joinInto(ctx context.Context, lib *Library, a *actRow, tmp 
 	}
 	args := []string{"-hide_banner", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", listFile,
 		"-map", "0", "-c", "copy", "-map_metadata", "0"}
+	if a.Params["reencode"] == true {
+		var err error
+		if args, err = reencodeJoinArgs(ctx, r.a.cfg.FFprobe, abss); err != nil {
+			return err
+		}
+		format = "mp4"
+	}
 	if format == "mp4" || format == "mov" || format == "3gp" {
 		args = append(args, "-movflags", "+faststart")
 	}
@@ -409,6 +457,74 @@ func (r *TaskRunner) joinInto(ctx context.Context, lib *Library, a *actRow, tmp 
 		os.Chtimes(tmp, t, t)
 	}
 	return nil
+}
+
+// reencodeJoinArgs: ffmpeg arguments that join videos of different kinds into one H.264/AAC
+// stream. All parts get the largest picture (up to 1080 on the shorter side; smaller or
+// differently shaped parts get black bars), the highest frame rate (up to 60) and stereo
+// 48 kHz sound (silence for parts without sound).
+func reencodeJoinArgs(ctx context.Context, ffprobe string, abss []string) ([]string, error) {
+	infos := make([]*joinInfo, len(abss))
+	W, H, fps := 0, 0, 0.0
+	anyAudio := false
+	for i, p := range abss {
+		ji, err := probeJoin(ctx, ffprobe, p)
+		if err != nil {
+			return nil, fmt.Errorf("%s can't be read: %v", filepath.Base(p), err)
+		}
+		infos[i] = ji
+		if ji.w*ji.h > W*H {
+			W, H = ji.w, ji.h
+		}
+		fps = math.Max(fps, ji.fps)
+		anyAudio = anyAudio || ji.audio
+	}
+	if W <= 0 || H <= 0 {
+		return nil, fmt.Errorf("the picture size can't be read")
+	}
+	if short := min(W, H); short > 1080 {
+		W, H = W*1080/short, H*1080/short
+	}
+	W, H = W/2*2, H/2*2
+	if fps <= 0 || fps > 60 {
+		fps = math.Min(math.Max(fps, 0), 60)
+		if fps == 0 {
+			fps = 30
+		}
+	}
+	args := []string{"-hide_banner", "-v", "error", "-y"}
+	for _, p := range abss {
+		args = append(args, "-i", p)
+	}
+	var g strings.Builder
+	var cat strings.Builder
+	for i, ji := range infos {
+		fmt.Fprintf(&g, "[%d:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=%.3f,format=yuv420p[v%d];",
+			i, W, H, W, H, fps, i)
+		fmt.Fprintf(&cat, "[v%d]", i)
+		if anyAudio {
+			if ji.audio {
+				fmt.Fprintf(&g, "[%d:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a%d];", i, i)
+			} else {
+				fmt.Fprintf(&g, "anullsrc=r=48000:cl=stereo,atrim=duration=%.3f[a%d];", ji.dur, i)
+			}
+			fmt.Fprintf(&cat, "[a%d]", i)
+		}
+	}
+	a := 0
+	if anyAudio {
+		a = 1
+	}
+	fmt.Fprintf(&g, "%sconcat=n=%d:v=1:a=%d[v]", cat.String(), len(abss), a)
+	if anyAudio {
+		g.WriteString("[a]")
+	}
+	args = append(args, "-filter_complex", g.String(), "-map", "[v]")
+	if anyAudio {
+		args = append(args, "-map", "[a]", "-c:a", "aac", "-b:a", "160k")
+	}
+	args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-map_metadata", "0")
+	return args, nil
 }
 
 // trashOtherParts moves the parts after the first to the Bin (again after a restart: done ones are skipped).

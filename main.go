@@ -216,6 +216,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/scan/{slug}", a.adminOrKey(a.handleScanStart))
 
 	mux.HandleFunc("GET /api/v1/admin/libraries", a.admin(a.handleAdminLibraries))
+	mux.HandleFunc("PUT /api/v1/admin/scan-schedule", a.admin(a.handleScanSchedule))
 	mux.HandleFunc("POST /api/v1/admin/libraries", a.admin(a.handleLibraryCreate))
 	mux.HandleFunc("PUT /api/v1/admin/libraries/{id}", a.admin(a.handleLibraryUpdate))
 	mux.HandleFunc("DELETE /api/v1/admin/libraries/{id}", a.admin(a.handleLibraryDelete))
@@ -266,7 +267,7 @@ func (a *App) routes() http.Handler {
 			w.Write([]byte(html))
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/vendor/") || r.URL.Query().Get("v") == rev {
+		if strings.HasPrefix(r.URL.Path, "/vendor/") || strings.HasPrefix(r.URL.Path, "/fonts/") || r.URL.Query().Get("v") == rev {
 			w.Header().Set("Cache-Control", "public, max-age=604800")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
@@ -277,12 +278,28 @@ func (a *App) routes() http.Handler {
 	return a.metrics.middleware(a.withUser(a.pinGate(securityHeaders(mux))))
 }
 
+// contentSecurityPolicy: the page may only run and load what Phos itself serves. Fonts and
+// hls.js are served by Phos too, so nothing comes from another site. 'unsafe-inline' is only
+// for style attributes the app sets; scripts stay strict (no inline scripts, no eval).
+// blob: is for HLS playback (hls.js feeds the video element and its worker through blob URLs).
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self'; " +
+	"connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		// HSTS: once a browser has reached Phos over HTTPS (directly, or through a proxy such as
+		// Nginx Proxy Manager that says so in X-Forwarded-Proto), it uses HTTPS for a year.
+		// Browsers ignore it on plain HTTP, so a LAN address over http:// is not affected.
+		// No includeSubDomains: other sites on the same domain are left alone.
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

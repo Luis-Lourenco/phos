@@ -90,6 +90,53 @@ type PlanCtx struct {
 	Folder   *folderLoc // nil = whole library
 	Params   map[string]any
 	progress func(done, total int)
+
+	// A selection instead of the library or album: "scope_albums" (with their sub-albums)
+	// and/or "scope_items" (media ids). Set from the selection bar's Tools.
+	sel *selScope
+}
+
+type selScope struct {
+	items  map[int64]bool
+	albums []*folderLoc
+}
+
+func (p *PlanCtx) selection() *selScope {
+	if p.sel != nil {
+		return p.sel
+	}
+	s := &selScope{items: map[int64]bool{}}
+	for _, id := range paramIDs(p.Params, "scope_items") {
+		s.items[id] = true
+	}
+	for _, id := range paramIDs(p.Params, "scope_albums") {
+		if loc, err := p.App.folderLocation(id); err == nil && loc.libID == p.Lib.ID {
+			s.albums = append(s.albums, loc)
+		}
+	}
+	p.sel = s
+	return s
+}
+
+// active: a selection was given (even if none of it could be found: then nothing matches).
+func (p *PlanCtx) selActive() bool {
+	return len(paramIDs(p.Params, "scope_items")) > 0 || len(paramIDs(p.Params, "scope_albums")) > 0
+}
+
+// inAlbums: rel (a folder, or a file's path) is one of the chosen albums or inside one.
+func (s *selScope) inAlbums(pathID int64, rel string, isFolder bool) bool {
+	for _, a := range s.albums {
+		if a.isRoot {
+			return true
+		}
+		if a.pathID != pathID {
+			continue
+		}
+		if (isFolder && rel == a.rel) || strings.HasPrefix(rel, a.rel+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *PlanCtx) Bool(k string) bool {
@@ -168,6 +215,11 @@ func (p *PlanCtx) Media(ctx context.Context) ([]scopeMedia, error) {
 			return nil, err
 		}
 		m.Abs = filepath.Join(p.Lib.Root(m.PathID), filepath.FromSlash(m.Rel))
+		if p.selActive() {
+			if s := p.selection(); !s.items[m.ID] && !s.inAlbums(m.PathID, m.Rel, false) {
+				continue
+			}
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -187,6 +239,9 @@ func (p *PlanCtx) Folders(ctx context.Context) ([]scopeFolder, error) {
 			return nil, err
 		}
 		f.Depth = strings.Count(f.Rel, "/") + 1
+		if p.selActive() && !p.selection().inAlbums(f.PathID, f.Rel, true) {
+			continue
+		}
 		out = append(out, f)
 	}
 	return out, rows.Err()
@@ -1236,6 +1291,13 @@ func (a *App) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Params == nil {
 		body.Params = map[string]any{}
+	}
+	// Settings left out get the tool's defaults (e.g. the Join button sends only the videos,
+	// and should still wait for approval like the form does).
+	for _, prm := range a.tasks.plugin(body.Plugin).Info().Params {
+		if _, ok := body.Params[prm.Key]; !ok && prm.Default != nil {
+			body.Params[prm.Key] = prm.Default
+		}
 	}
 	if pl := a.tasks.plugin(body.Plugin); pl.Info().Scope == "albums" {
 		n := len(paramIDs(body.Params, "albums"))
